@@ -272,3 +272,32 @@ qB 恢复后自动补下载并累加 `flushed_total`。
    例：dmhy 的 16 → 本季第 16 集字面对应 192，实际是这一篇章的第 16 集
 5. 剧集解析优先用可选依赖 `aniparse`，未安装时用内置正则
 6. 同一番剧多个季若在 Bangumi 章节表里编号重叠（罕见），偏移可能需手工修正
+
+---
+
+## 九、进程托管与部署
+
+没有构建产物、没有安装包：`app/` 就是全部代码，运行期只有一个进程（`python -m app.main`）+ 若干后台线程。
+真正在跑的是**部署副本**（一份完整的项目目录，`data/` 也在里面），git 工作区只是源码真相。
+
+| 托管方式 | 开机自启 | 退出后自动拉起 | 启停入口 | 适用 |
+| --- | --- | --- | --- | --- |
+| **AlwaysUp**（现行） | Windows 服务，开机即起，不依赖登录 | 有（勾「退出后立即重启」） | AlwaysUp 界面 / `AlwaysUp.exe -start`、`-stop`、`-restart` / `net start`、`net stop` | 长期常驻 |
+| 任务计划（备选） | 登录触发（`install-autostart.bat`） | 无 | 任务计划程序 | 没装 AlwaysUp 的机器 |
+| 手工脚本 | 无 | 无 | 双击 `start.bat` / `stop.bat` | 临时调试 |
+
+**AlwaysUp 侧的关键参数**（General 页）：Application = `python.exe` 绝对路径；Arguments =
+`-m app.main --no-browser`；**Start in directory = 部署目录**（`-m` 靠当前目录找包，留空必报
+`No module named app`）；Start the application = Automatically。Logon 页保持 Local System —— 程序不读
+用户目录（`app/` 里没有 `APPDATA/USERPROFILE` 引用），qBittorrent 在本机，下载盘是本地固定盘。
+
+**为什么只允许一份实例**：`main.pick_port()` 在端口被占时自动顺延（最多 +19），第二份实例会悄悄跑到
+7789，两个 watcher 同时写 `data/subscriptions.json`、`data/pending.json` 和日志，表现是「刚加的订阅过一会儿
+没了 / 待下载数量来回跳」。所以迁移顺序固定为：停旧实例 → 起 AlwaysUp 应用 → 确认 7788 正常 → 删掉计划任务；
+升级只用 `-restart`，不要在旁边再跑 `start.bat`。
+
+**升级流程**：改 git 工作区的 `app/` → 复制改动文件到部署副本的 `app/` → `AlwaysUp.exe -restart <名>` →
+页面实测（改了前端也要 restart：`?v=` 资源版本号是进程启动时算的哈希）。
+
+**排查入口**：`data/app.log`（程序日志）→ `data/alwaysup.out`（进程 stdout/stderr，含启动期异常）→
+服务管理器的 start/stop 记录。

@@ -12,7 +12,8 @@
 
 - 技术栈：**Python 3.10+ 标准库**，零第三方依赖（`aniparse` 仅可选）；前端原生 HTML/CSS/JS，**无构建步骤**
 - 许可证：GPL-3.0-only；代码由 AI 按需求生成（见 `NOTICE.md`），非官方项目，与三站及 qBittorrent 无关
-- 部署形态：**没有安装包、没有编译产物** —— 部署就是双击 `start.bat`
+- 部署形态：**没有安装包、没有编译产物** —— `app/` 就是全部代码；常驻由 **AlwaysUp 托管成 Windows 服务**
+  （`start.bat` / `stop.bat` 只用于手工启动与调试，用了 AlwaysUp 就别再双击它们）
 - 文档分工：`README.md` = 用户手册（**第九节有 12 条「注意」，改代码前必看**）、
   `ARCHITECTURE.md` = 架构与流程、`NOTICE.md` = 边界与免责
 

@@ -35,6 +35,8 @@
 浏览器会自动打开 `http://127.0.0.1:7788`。若没自动打开，手动访问即可。
 
 > 想看到日志窗口就用 `start-debug.bat`；想结束进程用 `stop.bat`。
+> 这两条只是**手工/调试**入口：装上 AlwaysUp 之后，日常启停走服务（见第五节），
+> 不要再双击 `start.bat`，否则会起第二份实例（端口顺延到 7789、两份进程抢写 `data/`）。
 
 ### 2. 填写 Bangumi Token
 
@@ -136,7 +138,7 @@
 | 局域网访问 | 「设置 → 服务」勾上 **允许局域网访问**（或配置 `server.allow_lan: true`）→ 服务监听 `0.0.0.0`，同一个 Wi-Fi 下的手机/平板打开设置页列出的地址即可（如 `http://192.168.1.100:7788/`）；地址列表会自动跳过回环/链路本地/代理 fake-IP 段。改完**要重启服务**才生效 |
 | 代理 | 可设置 HTTP 代理，只作用于 Bangumi 与资源网站，**qBittorrent 永不走代理** |
 | 主题 | 深色 / 浅色 / **跟随系统**（三态轮换，默认跟随系统，系统切换时实时响应） |
-| 自启动 | 通过 Windows 任务计划程序后台常驻，不依赖 AlwaysUp 等第三方工具 |
+| 自启动 | 由 **AlwaysUp** 托管成 Windows 服务：开机即启动（不用登录）、退出自动拉起、Stop/Start 都在 AlwaysUp 里点；没装 AlwaysUp 的机器用 `install-autostart.bat` 注册任务计划，两条路二选一 |
 
 ### 界面（1.2 重做）
 
@@ -281,7 +283,7 @@ python -m pip install .\aniparse-2.0.0-py3-none-any.whl
 ### 局域网访问（手机 / 平板 / 另一台电脑）
 
 1. 「设置 → 服务」把 **允许局域网访问** 打开（等价于 `data/config.json` 里 `"server": {"host": "0.0.0.0", "allow_lan": true}`），保存。
-2. **重启服务**（关掉后重新双击 `start.bat`；`allow_lan` 这类监听项只有重启才重新绑定）。
+2. **重启服务**（AlwaysUp：`-restart "Anime Auto Downloader"` 或界面点 Restart；手工场景才是关掉后重新双击 `start.bat`。`allow_lan` 这类监听项只有重启才重新绑定）。
 3. 重启后「设置 → 服务」里会直接列出可用地址，例如：
 
    ```
@@ -437,16 +439,60 @@ python -m pip install .\aniparse-2.0.0-py3-none-any.whl
 
 ---
 
-## 五、开机自启动（不依赖 AlwaysUp）
+## 五、开机自启动（AlwaysUp 托管）
+
+本项目的部署形态是「一个本机 Web 服务 + 少量后台线程」，托管给 AlwaysUp 后是一个 Windows 服务：
+开机即启动（**不用登录**）、进程退出后自动拉起、启停都在 AlwaysUp 界面里点。
+
+### 5.1 在 AlwaysUp 里添加（只有 General 页要填）
+
+| 页签 | 字段 | 填什么 |
+| --- | --- | --- |
+| General | Name | `Anime Auto Downloader`（服务名会变成 `… (managed by AlwaysUpService)`） |
+| General | Application | `python.exe` 的**绝对路径**（控制台版，别填 `pythonw.exe`） |
+| General | Arguments | `-m app.main --no-browser` |
+| General | **Start in directory** | **部署目录**（项目根，即 `app\` 的上一级） |
+| General | Start the application | `Automatically, when the system boots` |
+| Logon | —— | 保持默认（Local System Account，不勾「用指定账户」） |
+| Restart | —— | 勾 `When the application stops, restart it immediately` |
+| Extras | Capture output to this log file | 勾上，路径填 `部署目录\data\alwaysup.out` |
+
+两个必须注意的点：
+
+- **Start in directory 一定要填项目根**：`python -m app.main` 靠当前目录找包，留空会报 `No module named app`。
+- **用 `python.exe` 而不是 `pythonw.exe`**：服务本来就没有桌面窗口，只有控制台版能让 AlwaysUp 把
+  stdout/stderr 落到日志文件；用 `pythonw` 时启动期报错一行都留不下。
+
+### 5.2 平时的启停
+
+```powershell
+# 路径换成你机器上的 AlwaysUp.exe
+& "C:\Program Files\AlwaysUp\AlwaysUp.exe" -start   "Anime Auto Downloader"
+& "C:\Program Files\AlwaysUp\AlwaysUp.exe" -stop    "Anime Auto Downloader"
+& "C:\Program Files\AlwaysUp\AlwaysUp.exe" -restart "Anime Auto Downloader"
+```
+
+等价做法：`net start "Anime Auto Downloader (managed by AlwaysUpService)"` / `net stop …`，
+或者在 AlwaysUp 主窗口选中条目点 Start / Stop / Restart。
+
+> **`stop.bat` 不再是日常停止手段**：它按命令行杀掉 `app.main` 进程，而 AlwaysUp 勾了
+> 「退出后立即重启」，会马上把服务再拉起来。停止服务用上面三条之一。
+
+### 5.3 升级代码
+
+改完 `app/` → 把改动文件复制到部署目录的 `app/` → `-restart "Anime Auto Downloader"`。
+**别用 `start.bat`**：它会在 AlwaysUp 之外再起一份实例，端口被迫顺延到 7789，
+两份进程同时写 `data/`（订阅 / 待下载队列 / 日志互相覆盖）。
+
+### 5.4 没有 AlwaysUp 的机器
 
 ```
-install-autostart.bat      # 注册登录时自动启动
+install-autostart.bat      # 注册登录时自动启动（任务计划 AnimeAutoDownloader）
 uninstall-autostart.bat    # 取消
 ```
 
-原理：`schtasks` 注册名为 `AnimeAutoDownloader` 的登录触发任务，命令为
-`pythonw.exe -m app.main --no-browser`（无控制台窗口，后台常驻）。
-任务计划程序的优点是系统自带、可随时在「任务计划程序」图形界面里查看和修改。
+原理：`schtasks` 注册登录触发任务，命令为 `pythonw.exe -m app.main --no-browser`。
+**两个方案二选一**，同时启用会在登录后再起一份实例。
 
 ---
 
@@ -455,12 +501,12 @@ uninstall-autostart.bat    # 取消
 ```
 1. 安装 Python 3.10+（勾选 Add python.exe to PATH）
 2. 把整个项目目录复制回原位置（或在原盘保留）
-3. 双击 setup.bat    -> 生成 data\config.json，可选立即注册开机自启
+3. 双击 setup.bat    -> 生成 data\config.json（用 AlwaysUp 托管的，这里问「是否注册开机自启」时答 N，见第五节）
 4. 编辑 data\config.json（或打开网页设置页）：
      - bangumi_token: 你的 Token
      - qbittorrent.base_url: 你的 qBittorrent WebUI 地址与端口
      - download.root: 下载根目录
-5. 双击 start.bat 验证
+5. 双击 start.bat 验证，然后交给 AlwaysUp（第五节）
 ```
 
 > qBittorrent 端只要保持「WebUI 已启用 + 本机免密（或填对用户名密码）」即可；
