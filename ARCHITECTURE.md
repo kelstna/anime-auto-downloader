@@ -155,11 +155,13 @@ watcher._loop
   └→ run_once()
       ├→ flush_pending()        先把队列里攒的补下载掉
       └→ 每条订阅 check_subscription()
-          ├→ _season_meta()     和资源弹窗同一口径：别名取 Bangumi 缓存（含 infobox「别名」），
+          ├→ season_context()  和资源弹窗同一口径：别名取 Bangumi 缓存（含 infobox「别名」），
           │                     本季起点取章节表 start_ep，标识命中的资源直接算本季
-          ├→ search_for()       搜索 + 套同一套季判定（起点来自 Bangumi）；
+          ├→ _ensure_ranges()  本季起点 / 上一季上界缺了才去 Bangumi 补（7 天一刷，见 meta.ensure_ranges）
+          ├→ _fix_poisoned_watermark()  上一季撞号把 last_episode 顶高的，按证据降回来
+          ├→ search_for()       搜索 + 套同一套季判定（filter_items：季过滤 + 集号换算成**本季编号**）；
           │                     订阅有 custom_keyword 时**只用这个词**（engine 不再展开别名）
-          ├→ _new_candidates()  组/语言/季/去重过滤
+          ├→ _new_candidates(normalized=True)  组/语言/去重过滤（**不再做季判定与换算**）
           │    ├ 已下载过的集号 → 跳过
           │    ├ 换算后集号 < 1 → 跳过
           │    └ 小于等于「已下载到」→ 跳过（不往回下载）
@@ -168,6 +170,15 @@ watcher._loop
               ├ 成功 → 写历史、更新 last_episode
               └ 失败 → 进待下载队列，qB 恢复后自动补
 ```
+
+**季判定只算一次**：`search_for()` 用的 `rules.filter_items()` 已经是「季过滤 + 集号换算」的唯一入口，
+返回的 `Resource.episode` 是本季编号；`_new_candidates(normalized=True)` 绝不能再减一次偏移
+（否则「系列连续编号」的季候选恒为 0 → 永远「搜索到 N 条，无更新」，2026-11-19 修）。
+
+**重新编号的季（第 2 季起、Bangumi 起点仍是 1）**：上一季的第 12 集和本季第 12 集撞号，靠 Bangumi
+关联「前传」的章节表上界区分（`meta.fetch_prev_season` → 缓存 `prev_end_ep` → `SeasonContext.prev_end`）：
+没有本季标识且集号 ≤ 上界 → 判上一季丢弃；集号 > 上界 → 顺延编号，按 `offset = prev_end` 换算。
+上界拿不到就不筛（宁可不筛，不能误杀）。
 
 注意：季判定/关键词和弹窗一致，但**订阅自己限定的站点 / 字幕组 / 语言仍会收窄实际下载**
 （例：凡人修仙传第五季订阅限定「FSP DN + Nyaa」，dmhy 的 GM-Team 资源不会自动下，

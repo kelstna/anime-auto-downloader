@@ -39,6 +39,7 @@ class SeasonContext:
     total: int = 0             # 本季总话数
     air_date: str = ""
     sub_season: int = 0        # 番剧自身是第几季（从名字里认）
+    prev_end: int = 0          # 上一季最后一集的系列累计编号（Bangumi「前传」的章节表上界）
     names: list = field(default_factory=list)
     aliases: list = field(default_factory=list)
     tokens: list = field(default_factory=list)
@@ -91,8 +92,9 @@ class SeasonContext:
         try:
             ctx.start_ep = int(item.get("start_ep") or 0)
             ctx.end_ep = int(item.get("end_ep") or 0)
+            ctx.prev_end = int(item.get("prev_end_ep") or 0)
         except (TypeError, ValueError):
-            ctx.start_ep = ctx.end_ep = 0
+            ctx.start_ep = ctx.end_ep = ctx.prev_end = 0
         ctx.total = int(total_episodes or 0) \
             or int(getattr(sub, "total_episodes", 0) or 0) \
             or int((payload or {}).get("total_episodes") or 0) \
@@ -163,7 +165,8 @@ def filter_items(items, ctx: SeasonContext, *, total=None, sub_season=None, air_
     else:
         keep, offset, hidden = apply_season_rules(
             items, total_episodes=total, sub_season=sub_season, air_date=air_date,
-            start_ep=ctx.start_ep, aliases=ctx.aliases, names=ctx.names)
+            start_ep=ctx.start_ep, aliases=ctx.aliases, names=ctx.names,
+            prev_end=ctx.prev_end)
     kept = [_converted(items[idx], offset) if convert else items[idx] for idx in keep]
     return kept, offset, hidden
 

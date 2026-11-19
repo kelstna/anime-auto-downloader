@@ -3,7 +3,7 @@
 > 每个新会话开工前先读这个文件；收工前更新它。
 > 规则和流程见 `AGENTS.md`；**这里只写会变的现状，不写规则。**
 
-最后更新：2026-11-13
+最后更新：2026-11-19
 
 ## 当前状态
 
@@ -11,15 +11,65 @@
 | --- | --- |
 | 版本 | **1.3**（README 顶部 = 1.3；tag `v1.3` 打在发版提交上。上一版 `v1.2` → `24c8f16`） |
 | 配置 schema | `data/config.json` 里 `"version": 3`（**不是 App 版本**，别混；本批没动配置） |
-| 最后一次提交 | **本文件所在提交**（本批：部署副本搬到 `D:\Web` + 托管方式改 AlwaysUp + 文档）；上一笔是 `23e8b72`（发版 1.3 的 STATUS 记录） |
+| 最后一次提交 | **本文件所在提交**（本批：修自动追番「无更新」+ 上一季撞号）；上一笔是 `8199e5a`（部署搬到 D:\Web + AlwaysUp） |
 | 分支 / 远端 | `main` 跟踪 `kelstna/main`（https://github.com/kelstna/anime-auto-downloader）；本批**没有 push** |
 | 工作区 | 干净（本批提交后） |
-| 服务 | **已从计划任务切换到 AlwaysUp**：应用名 `Anime Auto Downloader`，服务全名 `Anime Auto Downloader (managed by AlwaysUpService)`，参数 `python.exe -m app.main --no-browser`，工作目录＝部署目录。**GUI 里手点添加这一步由用户完成**（步骤见 README §五）。当前进程处于**停止**状态（搬完目录后由 AlwaysUp 拉起） |
-| 部署副本 | **`<部署目录>`**（本机 = `D:\Web\anifetch`，从 `E:\アニメ\anifetch` 整体搬来，549 文件 / 94.1 MB 逐项校验一致）。查法见「已知问题 8」 |
-| 测试 | `python tests\run_all.py`：**全部通过**（2026-11-13 本批重跑，325 例 = 322 通过 + 3 跳过 + 0 失败 / 0 错误，165 秒）。**本机直连外网会被黑洞**，跑测试前要按「已知问题 10」的离线写法跑，否则会卡在 Bangumi 请求上 |
+| 服务 | **AlwaysUp 托管**（服务全名 `Anime Auto Downloader (managed by AlwaysUpService)`，`python.exe -m app.main --no-browser`，工作目录 `D:\Web\anifetch`）。**本批改完后端代码，需要用户在 AlwaysUp 里重启一次应用**（本会话不是管理员，停不掉服务） |
+| 部署副本 | **`<部署目录>`**（本机 = `D:\Web\anifetch`）。本批已同步 `app/core/{util,rules,meta,watcher}.py` 与 `app/main.py`（SHA256 逐一比对一致），**新代码要重启才生效** |
+| 测试 | `python tests\run_all.py`：**全部通过**（2026-11-19 本批，332 例 = 329 通过 + 3 跳过 + 0 失败 / 0 错误）。跑法见「已知问题 10」 |
 | 产物 | 无（本地服务，没有 APK/安装包） |
 
-## 本次会话：部署副本搬到 D:\Web + 托管交给 AlwaysUp（2026-11-13）
+## 本次会话：修「自动追番永远 无更新」（2026-11-19）
+
+**用户报的现象**：冰之城墙 第二季（3/26）、转生就是剑 第二季（3/12）、药屋少女的呢喃 第三季（4/60）
+全都显示「搜索到 N 条，无更新」，一条都不自动下。
+
+**只读诊断结论（17 部全扫，见下面的表）**：两条独立原因，都在候选筛选，跟 qB / 站点 / 订阅设置无关。
+
+1. **季判定被算了两次（系统性，5/17 部中招）**
+   `watcher.search_for()` 已经用 `rules.filter_items()` 把集号换算成本季编号（药屋 54 → 6），
+   但 `_new_candidates()` 又按 `base=49` 再判一次季、再减一次偏移 → 全被当成「不属于本季」丢掉。
+   实测：药屋、冰之城墙、黑色五叶草(171)、野生的大魔王(13)、凡人修仙传(177) **把水位线归零后候选仍是 0**。
+2. **上一季撞号污染水位线（单部）**
+   转生就是剑 第二季：Bangumi 起点 = 1（重新编号），第一季的第 12 集标题没有季标识、集号 12
+   落在本季 [1,12] 区间 → 2026-11-01 批量订阅时被当成「第二季最新一集」下载，`last_episode` 顶到 12，
+   之后第二季真正的 1..8 集全被「不往回下载」挡住。
+
+**改了什么**（季判定仍只动 `rules.py` + `util.py` 这一处）：
+
+- `util.apply_season_rules(prev_end=…)`：**重新编号的季**（第 2 季起、起点 ≤ 1、知道上一季上界）新增规则 ——
+  没本季标识且集号 ≤ 上一季上界 → 判上一季丢弃；集号 > 上界 → 顺延编号，`offset = prev_end` 换算。
+  上界拿不到就退回旧规则（不筛）。
+- `rules.SeasonContext.prev_end` 从缓存读 `prev_end_ep`，并传给 `apply_season_rules`。
+- `meta.fetch_prev_season()`：从 Bangumi 关联 `/v0/subjects/{id}/subjects` 找「前传 / 前作 / 前篇（type=2）」，
+  取它章节表的 sort 上界写进本季缓存（`prev_subject_id/prev_start_ep/prev_end_ep/...`）；
+  `meta.ensure_ranges()` 把「本季章节 + 上一季范围」一起维护（7 天一刷）；
+  `meta.ensure_ranges_async()` 在 `main.py` 启动时后台补齐所有订阅（也顺带补新订阅缺失的 `start_ep`）。
+- `watcher._new_candidates(normalized=True)`：`search_for()` 已经归一化过，**不再重复判季/换算**；
+  `check_subscription` 同时改用 `ctx.start_ep` 定起点（不再从已换算的候选集号反推）。
+- `watcher._fix_poisoned_watermark()`：撞号误下的记录把水位线顶高时，**有证据才修** ——
+  水位线那一集的 history 记录必须属于上一季，降到其余本季记录的最大集号；没证据不动（防重复下载）。
+  `check_subscription` 每轮先跑它。
+- `_probe/fix_watermark.py`（新增）：离线预演/应用同一套修复（`--apply` 才写盘，先备份）。
+- 测试：`tests/test_watcher_season.py` 新增 `AutoDownloadRegressionTest`（完整链路
+  `filter_items → _new_candidates(normalized=True)`、撞号丢上一季、顺延编号换算、无上界退回旧行为）
+  与 `PoisonedWatermarkTest`（自愈 / 合法进度不动 / 没证据不动）。
+
+**实测（工作区新代码 + 部署副本真实数据，只读脚本 `_probe/t_auto_download_fix.py`）**：
+
+| 订阅 | 上一季上界 | 水位线 | 搜索结果 | 候选（修前→修后） |
+|---|---|---|---|---|
+| 冰之城墙 第二季 | 14 | 5 | 7 条（本季 1..7） | 0 → **2**（第 6、7 集） |
+| 转生就是剑 第二季 | 12 | 12→0（自愈） | 8 条（本季 1..8） | 0 → **8**（第一季同号集全部丢弃） |
+| 药屋少女的呢喃 第三季 | 48 | 6 | 6 条（本季 1..6） | 0 → 0（**正确**：1..6 都已下过） |
+
+**还没做的一步**：服务由 AlwaysUp 托管，本会话不是管理员、停不掉它；旧的实例（旧代码）仍在
+`127.0.0.1:7788` 上跑，并会用内存里的旧订阅数据反复覆盖 `subscriptions.json`。
+**用户需要在 AlwaysUp 里重启一次「Anime Auto Downloader」**，新代码才生效：
+重启后首轮追番会自动修「转生就是剑」的水位线（日志里会有「已下载集号被上一季的集数顶高：12 → 0」），
+随后按每轮最多 3 集往下补。
+
+## 上一次会话：部署副本搬到 D:\Web + 托管交给 AlwaysUp（2026-11-13）
 
 **为什么搬**：原来运行副本在 `E:\アニメ\anifetch`，而 `E:\アニメ` 正是下载根目录（`download.root`），
 资源目录和程序目录混在一层；搬到 `D:\Web` 与其它服务（NapCat / Komga / jm bot …）同处，也和下载目录彻底分开。

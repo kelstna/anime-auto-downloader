@@ -115,7 +115,9 @@ def save_many(subjects: Iterable[Any]) -> int:
         # 章节表相关字段（start_ep/end_ep/eps）也要保住：
         # 拉取在看列表时 save_many 会用「列表项」覆盖整条记录，而这些字段只有章节接口才有
         for key in ("airtime", "eps", "score", "rank", "cover", "aliases",
-                    "start_ep", "end_ep", "eps_updated_at"):
+                    "start_ep", "end_ep", "eps_updated_at", "ranges_updated_at",
+                    "prev_subject_id", "prev_name", "prev_start_ep", "prev_end_ep",
+                    "prev_total_episodes", "prev_eps"):
             if not item.get(key) and old.get(key):
                 item[key] = old[key]
         # 别名只增不减：「在看」列表接口里没有 infobox 的「别名」，用它写缓存会把
@@ -168,6 +170,149 @@ def fetch_episodes(subject_id: int, *, token: str = "") -> list:
     data_all[str(int(subject_id))] = item
     _save(data_all)
     return eps
+
+
+# --------------------------------------------------------------------------- #
+# 上一季的集数范围（「第二季又从第 1 集重新编号」时用来区分撞号的两季）
+# --------------------------------------------------------------------------- #
+RELATIONS_URL = "https://api.bgm.tv/v0/subjects/{sid}/subjects"
+PREV_RELATIONS = ("前传", "前作", "前篇")
+
+
+def _prev_candidates(subject_id: int, token: str = "") -> list[dict]:
+    """Bangumi 关联里「上一季」的候选（前传 / 前作 / 前篇，只认动画）。"""
+    from . import config, http
+
+    headers = {"User-Agent": "anifetch/1.4"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    rels = http.get_json(RELATIONS_URL.format(sid=int(subject_id)), headers=headers,
+                         proxy=config.proxy_for("bangumi"), timeout=20) or []
+    out = []
+    for rel in rels:
+        if int(rel.get("type") or 0) != 2:            # 2 = 动画
+            continue
+        if str(rel.get("relation") or "").strip() not in PREV_RELATIONS:
+            continue
+        try:
+            rid = int(rel.get("id") or 0)
+        except (TypeError, ValueError):
+            continue
+        if rid:
+            out.append({"subject_id": rid,
+                        "name": str(rel.get("name_cn") or rel.get("name") or ""),
+                        "relation": str(rel.get("relation") or "")})
+    return out
+
+
+def fetch_prev_season(subject_id: int, *, token: str = "") -> dict:
+    """
+    从 Bangumi 关联找到**上一季**，把它章节表的集号范围记进本季的缓存条目。
+
+    为什么需要：第二季如果又从第 1 集重新编号（Bangumi 起点 = 1），上一季的第 12 集和
+    本季的第 12 集是同一个数字，光看集号分不开（用户报的：第一季的第 12 集被当成第二季最新一集下载）。
+    这里取上一季章节表的 sort 上界（`prev_end_ep`），季判定就能把「≤ 上界」的当上一季丢掉。
+
+    返回写入的字段（拿不到时返回 {}，调用方按「未知」处理，退回旧规则）。
+    """
+    from . import bangumi
+
+    cands = _prev_candidates(subject_id, token=token)
+    if not cands:
+        return {}
+    best = None
+    for cand in cands:
+        try:
+            eps = bangumi.get_episodes(cand["subject_id"], token=(token or None))
+        except Exception:                             # noqa: BLE001 - 关联查不到就换下一个
+            continue
+        sorts = [e.get("sort") for e in eps if isinstance(e.get("sort"), int)]
+        if not sorts:
+            continue
+        cand.update({"start_ep": min(sorts), "end_ep": max(sorts),
+                     "total_episodes": len(sorts), "eps": eps[:400]})
+        if best is None or cand["end_ep"] > best["end_ep"]:
+            best = cand                              # 多个前传时取最接近本季的那个
+    if not best:
+        return {}
+
+    item = _load().get(str(int(subject_id))) or {"subject_id": int(subject_id)}
+    item.update({
+        "prev_subject_id": best["subject_id"],
+        "prev_name": best.get("name") or "",
+        "prev_start_ep": best["start_ep"],
+        "prev_end_ep": best["end_ep"],
+        "prev_total_episodes": best["total_episodes"],
+        "prev_eps": best["eps"],
+    })
+    data_all = dict(_load())
+    data_all[str(int(subject_id))] = item
+    _save(data_all)
+    return {k: item[k] for k in ("prev_subject_id", "prev_name", "prev_start_ep",
+                                 "prev_end_ep", "prev_total_episodes")}
+
+
+def ensure_ranges(subject_id: int, *, token: str = "", force: bool = False) -> Optional[dict]:
+    """
+    保证「本季章节范围 + 上一季章节范围」在缓存里（7 天一刷）。
+
+    两件事都对季判定有用：本季起点决定集号换算，上一季范围决定「重新编号的季」怎么区分撞号。
+    """
+    sid = str(int(subject_id))
+    item = _load().get(sid)
+    if not force and item and time.time() - float(item.get("ranges_updated_at") or 0) <= TTL_SECONDS:
+        return item
+    token = token or ""
+    try:
+        fetch_episodes(int(subject_id), token=token)
+    except Exception as e:                            # noqa: BLE001 - 拉不到就先用旧数据
+        _log_warn(f"章节表拉取失败（{subject_id}）：{e}")
+    try:
+        fetch_prev_season(int(subject_id), token=token)
+    except Exception as e:                            # noqa: BLE001 - 上一季拿不到就退回旧规则
+        _log_warn(f"上一季集数范围拉取失败（{subject_id}）：{e}")
+    item = _load().get(sid) or {}
+    if item:
+        item["ranges_updated_at"] = time.time()
+        data_all = dict(_load())
+        data_all[sid] = item
+        _save(data_all)
+    return item
+
+
+def _log_warn(text: str) -> None:
+    try:
+        from . import logger
+        logger.warn(text)
+    except Exception:                                 # noqa: BLE001 - 日志失败不影响主流程
+        pass
+
+
+_thread_running = False
+
+
+def ensure_ranges_async(subject_ids: Iterable[int]) -> bool:
+    """后台把一批番剧的「本季 + 上一季」章节范围补齐（只补过期/缺的，串行、限速）。"""
+    global _thread_running
+    ids = [int(x) for x in (subject_ids or []) if str(x).strip()]
+    if not ids or _thread_running:
+        return False
+    _thread_running = True
+
+    def work() -> None:
+        global _thread_running
+        try:
+            for sid in ids:
+                item = _load().get(str(sid)) or {}
+                if time.time() - float(item.get("ranges_updated_at") or 0) <= TTL_SECONDS:
+                    continue
+                ensure_ranges(sid)
+                time.sleep(0.6)                       # 别把 Bangumi 打急了
+        finally:
+            _thread_running = False
+
+    threading.Thread(target=work, name="meta-ranges", daemon=True).start()
+    return True
 
 
 def get(subject_id: int, *, allow_stale: bool = True) -> Optional[dict]:

@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-from . import bangumi, config, http, logger, pending, qbittorrent, rules, subs
+from . import bangumi, config, http, logger, meta, pending, qbittorrent, rules, subs
 from .bangumi import Subject
 from .util import in_current_season, parse_episode, season_hit
 from ..sources import engine
@@ -75,6 +75,30 @@ def episode_of(r: Resource) -> Optional[int]:
 def season_context(sub: subs.Subscription) -> rules.SeasonContext:
     """这条订阅的季判定上下文（和资源列表弹窗同一个装配函数）。"""
     return rules.SeasonContext.load(sub.subject_id, sub=sub)
+
+
+def _ensure_ranges(sub: subs.Subscription, ctx: rules.SeasonContext) -> None:
+    """
+    按需补齐「本季 / 上一季」的章节范围（Bangumi，7 天一刷），并把新范围写回上下文。
+
+    只在真的需要时才拉：
+      · 本季起点还不知道（新订阅没见过章节表）→ 需要本季起点；
+      · 名字里写着第 N 季（N≥2）而起点仍是 1 → 需要上一季的上界来区分撞号的两季。
+    后台线程里跑，网络慢一点也能等；失败就保持旧数据，季判定退回保守规则。
+    """
+    need_this = not ctx.start_ep
+    need_prev = ctx.sub_season >= 2 and (ctx.start_ep or 0) <= 1 and not ctx.prev_end
+    if not (need_this or need_prev):
+        return
+    try:
+        meta.ensure_ranges(sub.subject_id, token=config.bangumi_token())
+    except Exception as e:                         # noqa: BLE001 - 拉不到就沿用旧数据
+        logger.warn("[%s] 章节范围补齐失败（按旧数据继续）：%s", sub.display_name, e)
+        return
+    refreshed = season_context(sub)
+    ctx.start_ep, ctx.end_ep, ctx.prev_end = refreshed.start_ep, refreshed.end_ep, refreshed.prev_end
+    if ctx.total < 1 and refreshed.total > 0:
+        ctx.total = refreshed.total
 
 
 def make_subject(sub: subs.Subscription, ctx: rules.SeasonContext = None) -> Subject:
@@ -216,11 +240,16 @@ def _new_candidates(sub: subs.Subscription, outcome: engine.SearchOutcome, *,
                     ctx: "rules.SeasonContext | None" = None,
                     air_date: str = "", total_episodes: int = 0,
                     sub_season: int = 0, start_ep: int = 0,
-                    tokens=None) -> list[Resource]:
+                    tokens=None, normalized: bool = False) -> list[Resource]:
     """筛选出「比已下载集数更新」的单集资源。
 
     季判定/起点直接用 rules.SeasonContext（和资源列表弹窗同一口径）：
     起点优先用 Bangumi 章节表，命中本季标识（第N季/Season N/篇章名）的资源直接算本季。
+
+    **normalized=True**：传进来的资源已经过 `rules.filter_items()`（`search_for()` 就是这么做的）——
+    集号已经是本季编号、别的季也已经滤掉，这里不能再算一遍。以前没这个开关，
+    于是「字幕组用系列连续编号」的季（药屋 49、冰之城墙 15）被减两次偏移，候选永远是 0，
+    自动追番一条都下不了（用户报的「搜索到 N 条，无更新」）。
     """
     cfg = config.load()
     min_seeders = int(config.get("download.min_seeders", 0) or 0)
@@ -232,10 +261,10 @@ def _new_candidates(sub: subs.Subscription, outcome: engine.SearchOutcome, *,
     air_date = air_date or ctx.air_date
     tokens = ctx.tokens if tokens is None else tokens
     start_ep = start_ep or ctx.start_ep
-    # 搜索关键词里已经不带「第几季」了（用户要求，能多搜到一堆结果），
-    # 所以这里必须自己认季：先判出本季起点，再把不属于本季的资源全部挡掉 ——
-    # 药屋少女的呢喃第三季（12 话）用系列连续编号 49，以前的实现会把第 1/2 季的 1~48 也当成候选。
-    if start_ep and start_ep > 0:
+    if normalized:
+        # 集号已经是本季编号：既不再判季，也不再换算（offset/base 归零）
+        offset = base = 0
+    elif start_ep and start_ep > 0:
         base = int(start_ep)
         offset = base - 1
     else:
@@ -269,12 +298,14 @@ def _new_candidates(sub: subs.Subscription, outcome: engine.SearchOutcome, *,
         if sub.lang and not lang_matches(getattr(r, "lang", ""), sub.lang):
             continue
         # 季判定和资源列表一致：标题命中本季标识（篇章名等）就直接算本季，
-        # 否则再按「别的季 / 集号区间」判断
-        token_hit = bool(tokens) and season_hit(r.title or "", tokens)
-        if not token_hit and not in_current_season(r, base=base, total_episodes=total,
-                                                   sub_season=sub_season, air_date=air_date):
-            continue                       # 标题写了别的季 / 集号不在本季区间
-        rel_ep = normalize_episode_number(r.episode, offset, total)
+        # 否则再按「别的季 / 集号区间」判断。
+        # normalized=True 时这些 `search_for()` 已经做过（filter_items），不能再来一遍。
+        if not normalized:
+            token_hit = bool(tokens) and season_hit(r.title or "", tokens)
+            if not token_hit and not in_current_season(r, base=base, total_episodes=total,
+                                                       sub_season=sub_season, air_date=air_date):
+                continue                   # 标题写了别的季 / 集号不在本季区间
+        rel_ep = episode_of(r) if normalized else normalize_episode_number(r.episode, offset, total)
         if rel_ep is not None and rel_ep < 1:
             continue                       # 换算后是 0/负数：上季或编号错位，不下载
         if rel_ep and rel_ep in done_eps:
@@ -360,6 +391,47 @@ def _normalize_last_episode(sub: subs.Subscription, offset: int, total: int,
         if rel >= 1 and (not total or rel <= total):
             return rel
     return None
+
+
+def _fix_poisoned_watermark(sub: subs.Subscription, ctx: "rules.SeasonContext"):
+    """
+    修「上一季的集数被当成这一季」留下的水位线（返回 (新值, 保留的 history 列表) 或 None）。
+
+    场景（用户报过）：第二季从第 1 集重新编号（Bangumi 起点 = 1），第一季的第 12 集标题里没有
+    季标识、集号又落在本季 [1,12] 区间，于是被当成「第二季第 12 集」下载，`last_episode` 被顶到 12，
+    之后第二季真正的 1..8 集全被「不往回下载」的硬校验挡住，永远「无更新」。
+
+    只在**证据明确**时才降（宁可不修，不能误降导致重复下载）：
+      1. 本季是重新编号的季（第 2 季起、起点 ≤ 1），且知道上一季上界（Bangumi「前传」章节表）；
+      2. 水位线 > 0 且 ≤ 上一季上界（撞号区间内）；
+      3. history 里集号 == 水位线的记录，标题**属于上一季**（没有本季标识、集号 ≤ 上界）；
+      4. 降到的值 = 其余记录里「本季」的最大集号（没有合法记录就 0）。
+    上一季的 history 记录顺手删掉：留着它的 episode 会一直挡着本季同号集。
+    """
+    from .util import season_hit
+
+    if not (ctx.prev_end and ctx.sub_season >= 2 and (ctx.start_ep or 0) <= 1):
+        return None
+    cur = int(sub.last_episode or 0)
+    if cur <= 0 or cur > ctx.prev_end:
+        return None
+    tokens = ctx.tokens or []
+    history = list(sub.history or [])
+    wrong, right = [], []
+    for h in history:
+        ep = h.get("episode")
+        title = str(h.get("title") or "")
+        is_prev = (not season_hit(title, tokens)) and isinstance(ep, int) and 0 < ep <= ctx.prev_end
+        (wrong if is_prev else right).append(h)
+    # 只有「水位线那一集确实来自上一季」才动手
+    if not any(h.get("episode") == cur for h in wrong):
+        return None
+    real_max = 0
+    for h in right:
+        ep = h.get("episode")
+        if isinstance(ep, int) and 0 < ep <= (ctx.total or 10 ** 6):
+            real_max = max(real_max, ep)
+    return real_max, right
 
 
 def _queue_failed(sub: subs.Subscription, res: Resource, episode: Optional[int],
@@ -508,9 +580,24 @@ def check_subscription(sub: subs.Subscription, *, manual: bool = False) -> dict:
     result["found"] = len(outcome.resources)
     # 本季上下文（起点/总话数/首播日/第几季）和弹窗同一个装配函数
     ctx = season_context(sub)
+    # 起点 / 上一季范围缺了才去 Bangumi 补（7 天一刷，后台线程里跑）：重新编号的季要靠它区分撞号
+    _ensure_ranges(sub, ctx)
+    # 上一季撞号留下的污染水位线：证据明确就修（否则会永久「无更新」，用户报过）
+    poisoned = _fix_poisoned_watermark(sub, ctx)
+    if poisoned is not None:
+        new_last, kept_history = poisoned
+        logger.info("[%s] 已下载集号被上一季的集数顶高：%d → %d（清掉 %d 条上一季记录）",
+                    sub.display_name, int(sub.last_episode or 0), new_last,
+                    len(sub.history or []) - len(kept_history))
+        sub.last_episode = new_last
+        sub.history = kept_history
     total = ctx.total
-    candidates = _new_candidates(sub, outcome, ctx=ctx)
-    offset, base = rules.resolve_base(ctx, candidates)
+    # search_for() 已经走过 rules.filter_items()：候选里的集号已经是本季编号、别的季也已滤掉
+    candidates = _new_candidates(sub, outcome, ctx=ctx, normalized=True)
+    if ctx.start_ep and ctx.start_ep > 0:
+        offset, base = ctx.offset, int(ctx.start_ep)     # 用 Bangumi 章节表，不再从候选集号反推
+    else:
+        offset, base = rules.resolve_base(ctx, candidates)
     # 订阅里记的「已下载集号」可能是老数据 / 手动下载记下的**标题原始编号**
     # （药屋第三季 49/50、冰之城墙第二季 15 这种），统一换算成本季集号
     fixed = _normalize_last_episode(sub, offset, total, old_offset=sub.episode_offset)

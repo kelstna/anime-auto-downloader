@@ -23,7 +23,7 @@ if __package__ in (None, ""):  # 支持直接 python app/main.py
 else:
     __package__ = "app"
 
-from .core import airtimes, bangumi, config, logger, pending, qbittorrent, watcher  # noqa: E402
+from .core import airtimes, bangumi, config, logger, meta, pending, qbittorrent, subs, watcher  # noqa: E402
 from .core.util import lan_ipv4_addresses                      # noqa: E402
 from .web import server                                          # noqa: E402
 
@@ -110,6 +110,16 @@ def main(argv: list[str] | None = None) -> int:
     if _air.get("enabled"):
         logger.info("更新时刻数据：%d 部番%s", _air.get("count") or 0,
                     f"（更新于 {_air['updated_text']}）" if _air.get("updated_text") else "（缓存为空，正在后台拉取）")
+
+    # 章节范围（本季起点 + 上一季上界）：过期就后台补，季判定要用（不挡启动）
+    #   · 本季起点决定「系列连续编号」怎么换成本季集号；
+    #   · 上一季上界决定「第二季又从第 1 集重新编号」时怎么把第一季的集数挡掉。
+    try:
+        _ids = [s.subject_id for s in subs.all_subs()]
+        if _ids:
+            meta.ensure_ranges_async(_ids)
+    except Exception as e:                            # noqa: BLE001 - 补数据失败不影响启动
+        logger.warn("章节范围后台补齐启动失败（不影响追番）：%s", e)
 
     httpd = server.serve_forever(host, port)
     url_host = "127.0.0.1" if host in ("0.0.0.0", "") else host

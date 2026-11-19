@@ -252,6 +252,8 @@ python -m pip install .\aniparse-2.0.0-py3-none-any.whl
 | 发布组沿用**系列连续编号** | 药屋第三季（12 话）标题里是 49~60 → 界面按本季显示 **1~12**（`episode_offset`）；黑色五叶草第二季是 171 → 第 1 集；大魔王第二季是 13/14 → 第 1/2 集 |
 | **手动下载也换算集号** | 资源列表里的「下载」/「补下载单集」以前记的是**标题原始编号**（药屋第三季记成 50、冰之城墙第二季记成 15），进度会出现「50 / 12 集」；现在统一按订阅的偏移量换算成本季集号，历史里另存 `episode_absolute` |
 | 进度自愈 | 每次检查订阅时，若 `last_episode` 大于总话数（老数据 / 偏移量随可见资源漂移），用「当前偏移量或订阅里存过的偏移量」换算回 1..总话数（`watcher._normalize_last_episode`） |
+| **第二季又从第 1 集重新编号** | Bangumi 起点仍是 1，上一季的第 12 集和本季的第 12 集**撞号**。现在按 Bangumi 关联的「前传」章节表拿上一季上界（`prev_end_ep`）：标题没写季、集号 ≤ 上界的判定为**上一季**丢掉；集号 > 上界的按顺延编号换算（`rules.filter_items(prev_end=…)`）。拿不到上一季范围时退回旧规则（不筛），不乱杀 |
+| **水位线被上一季顶高** | 撞号时误下过一集，`last_episode` 会被顶到上一季上界，之后本季同号集全被「不往回下载」挡住（用户报的「搜索到 N 条，无更新」）。现在有证据才降（`watcher._fix_poisoned_watermark`）：水位线那一集的记录必须来自上一季，降到其余本季记录的最大集号；`history` 里找不到证据则不动，避免重复下载 |
 
 本季起点由 `util.resolve_episode_offset()` 判断，三条规则按可靠程度依次尝试，都判不出来就**不换算**（也就不用季过滤，宁可不筛）：
 
@@ -689,7 +691,21 @@ python -m app.main --port 7799 --no-browser      # 指定端口的调试启动
 > （`syncSubFormFromResFilters()`，与打开时的 `modal.resFilterBaseline` 比对）同步进 `#s-*` 再提交；
 > 没动过的项保持订阅里的原值 —— 否则「订阅限定的项这一轮没搜到、筛选条是空白」会把设置洗掉。
 > 以前这里直接提交 `#s-*` 的旧值，用户改完字幕组点保存「怎么没改成功」就是这个 bug。
-> 回归：`_probe/t_edit_sub_ui.py`（39 项，含「订阅设置页结构 = 原版」和这条保存链路的守卫）。
+> 回归：`_probe/t_edit_sub_ui.py`（40 项，含「订阅设置页结构 = 原版」和这条保存链路的守卫）。
+>
+> 注意 13：**季判定只能算一次，而且「重新编号的季」必须靠 Bangumi 的上一季范围区分撞号**。
+> `watcher.search_for()` 里已经调过 `rules.filter_items()`（季判定+集号换算的唯一入口），
+> 返回的资源 `episode` **已经是本季编号**；`watcher._new_candidates()` 必须用
+> `normalized=True` 调用，否则会再减一次偏移 —— 后果是「字幕组用系列连续编号」的季
+> （药屋 49、冰之城墙 15、黑五 171、凡人 177）候选永远是 0，自动追番一条都下不了，
+> 界面上只显示「搜索到 N 条，无更新」（用户报过，2026-11-19 修）。
+> 另一半：第二季**又从第 1 集重新编号**时（Bangumi 起点 = 1），上一季的第 12 集与本季第 12 集撞号，
+> 必须用 Bangumi 关联「前传」的章节表上界（`meta.fetch_prev_season` → 缓存 `prev_end_ep`）
+> 把「没写季标识、集号 ≤ 上界」的资源判为上一季。上一季范围**拿不到就不筛**（宁可不筛，不能误杀）。
+> 缓存由 `meta.ensure_ranges()` 维护（7 天一刷，启动时后台补），运行期不要直接改
+> `data/bangumi_meta.json` 里的 `start_ep/prev_end_ep`，让它自己刷。
+> 回归：`tests/test_watcher_season.py::AutoDownloadRegressionTest`（含完整链路
+> `filter_items → _new_candidates(normalized=True)`）与 `PoisonedWatermarkTest`。
 
 ---
 

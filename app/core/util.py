@@ -824,23 +824,32 @@ def alias_hit(title: str, aliases) -> bool:
 
 def apply_season_rules(items, *, total_episodes: int = 0, sub_season: int = 0,
                        air_date: str = "", start_ep: int = 0,
-                       aliases=None, names=None) -> tuple[list[int], int, int]:
+                       aliases=None, names=None, prev_end: int = 0) -> tuple[list[int], int, int]:
     """
     统一的「季判定 + 集号换算」：**页面搜索、补下载、自动追番三条路都调它**。
 
     items:   资源 dict 列表（有 title/episode 字段）
     names:   番剧自己的名字（display_name / 中文名 / 原名）
     aliases: Bangumi 别名
+    prev_end: 上一季最后一集的**系列累计编号**（从 Bangumi 关联的「前传」章节表取，
+              见 `meta.fetch_prev_season`）。只在「本季又从第 1 集重新编号」时才有用。
     返回 (保留项的下标列表, 偏移量, 隐藏条数)
 
     判定顺序（用户定的规则，先成立先算）：
       1. 标题命中本季标识（第N季 / Season N / Nnd season / 某某篇）→ 保留
-         （标识从「番剧名 + 别名」两处搜集，见 season_tokens）
       2. 标题写明别的季 → 排除
       3. 标题写明本季季数 → 保留（有的组用本季编号，如「第五季 - 01」）
       4. 集号不在本季区间 [起点, 起点+总话数-1] → 排除
       5. 集号 / 起点判不出来 → 保留（宁可不筛）
     保留的项若用的是系列连续编号，集号换算成本季编号。
+
+    **重新编号的季（第 2 季起、Bangumi 起点仍是 1）多一条规则**（用户要求）：
+      这一季从第 1 集重新数，上一季的集号区间是 [1, prev_end]，两者会撞号
+      （第一季第 12 集 = 第二季第 12 集）。所以：
+        · 标题带本季标识 → 一定是本季；
+        · 标题没带标识、集号 ≤ prev_end → 判为**上一季**，丢弃；
+        · 集号 > prev_end → 是「顺着上一季往下数」的编号，保留，并按 prev_end 换算成本季集号。
+      prev_end 拿不到时退回旧规则（不筛），避免误杀。
     """
     def _as_list(value):
         if not value:
@@ -848,7 +857,13 @@ def apply_season_rules(items, *, total_episodes: int = 0, sub_season: int = 0,
         return [value] if isinstance(value, str) else list(value)
 
     tokens = season_tokens(_as_list(names) + _as_list(aliases))
-    if start_ep and start_ep > 0:
+    prev_end = int(prev_end or 0)
+    # 本季又从第 1 集重新编号（第二季/第三季这种），且知道上一季的集号上界
+    restart = prev_end > 0 and sub_season >= 2 and (start_ep or 0) <= 1
+    if restart:
+        # 顺延编号从 prev_end+1 开始：offset=prev_end 正好把「第 13 集」换算成「本季第 1 集」
+        offset, base = prev_end, prev_end + 1
+    elif start_ep and start_ep > 0:
         # Bangumi 章节表给出的「本季第一集累计编号」（凡人第五季 = 177）最可靠，直接用它
         base = int(start_ep)
         offset = base - 1
@@ -860,10 +875,20 @@ def apply_season_rules(items, *, total_episodes: int = 0, sub_season: int = 0,
         if not isinstance(it, (dict,)) and not hasattr(it, "title"):
             hidden += 1
             continue
+        title = _item_field(it, "title") or ""
         # 标题命中本季标识（例如「凡人修仙传 慕兰之战」）→ 一定是本季
-        if tokens and season_hit(_item_field(it, "title") or "", tokens):
+        if tokens and season_hit(title, tokens):
             keep.append(idx)
             continue
+        if restart:
+            # 重新编号的季：靠「上一季集号上界」区分撞号的两季
+            ep = _item_field(it, "episode")
+            if isinstance(ep, int) and ep > 0:
+                if ep <= prev_end:
+                    hidden += 1          # 上一季的集号（S1 的 1..prev_end）
+                    continue
+                keep.append(idx)         # 顺着上一季往下数 → 本季
+                continue
         if not in_current_season(it, base=base, total_episodes=total_episodes,
                                  sub_season=sub_season, air_date=air_date):
             hidden += 1
