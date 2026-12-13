@@ -9,15 +9,28 @@
 
 | 项 | 值 |
 | --- | --- |
-| 版本 | **1.3**（README 顶部 = 1.3；tag `v1.3` 打在发版提交上。上一版 `v1.2` → `24c8f16`） |
+| 版本 | **1.4**（README 顶部 = 1.4；tag `v1.4` 打在「发版」提交上，即本文件所在提交。上一版 `v1.3` → `23e8b72`） |
 | 配置 schema | `data/config.json` 里 `"version": 3`（**不是 App 版本**，别混；本批没动配置） |
-| 最后一次提交 | **`0abbcb4`**（本批：修自动追番「无更新」+ 上一季撞号；代码提交 `b5fab19`）；上一笔是 `8199e5a`（部署搬到 D:\Web + AlwaysUp） |
-| 分支 / 远端 | `main` 跟踪 `kelstna/main`（https://github.com/kelstna/anime-auto-downloader）；本批**没有 push** |
+| 最后一次提交 | **本文件所在提交**（发版 1.4：版本号、`release-notes.md` 重写、STATUS）；上一笔 `2781e9f`（补记自动追番修复） |
+| 分支 / 远端 | `main` 跟踪 `kelstna/main`（https://github.com/kelstna/anime-auto-downloader）；**本次会话已 push**：`main` + tag `v1.4` 都推到远端，并发了 GitHub Release |
 | 工作区 | 干净（本批提交后） |
-| 服务 | **AlwaysUp 托管**（服务全名 `Anime Auto Downloader (managed by AlwaysUpService)`，`python.exe -m app.main --no-browser`，工作目录 `D:\Web\anifetch`）。**本批改完后端代码，需要用户在 AlwaysUp 里重启一次应用**（本会话不是管理员，停不掉服务） |
-| 部署副本 | **`<部署目录>`**（本机 = `D:\Web\anifetch`）。本批已同步 `app/core/{util,rules,meta,watcher}.py` 与 `app/main.py`（SHA256 逐一比对一致），**新代码要重启才生效** |
+| 服务 | **AlwaysUp 托管**（服务全名 `Anime Auto Downloader (managed by AlwaysUpService)`，`python.exe -m app.main --no-browser`，工作目录 `<部署目录>`）。**本批改完后端代码，需要用户在 AlwaysUp 里重启一次应用**（本会话不是管理员，停不掉服务） |
+| 部署副本 | **`<部署目录>`**（本机真实路径见本地笔记，不进仓库）。本批已同步 `app/core/{util,rules,meta,watcher}.py` 与 `app/main.py`（SHA256 逐一比对一致），**新代码要重启才生效** |
 | 测试 | `python tests\run_all.py`：**全部通过**（2026-11-19 本批，332 例 = 329 通过 + 3 跳过 + 0 失败 / 0 错误）。跑法见「已知问题 10」 |
 | 产物 | 无（本地服务，没有 APK/安装包） |
+
+## 本次会话：发版 v1.4（推送 + GitHub Release）
+
+- **版本**：README 顶部 1.3 → **1.4**，ARCHITECTURE 标题同步改 v1.4；tag `v1.4` 打在本次发版提交上
+  （顺序按铁律 5：先改 README，再打 tag）。
+- **发版材料**：`release-notes.md` 重写成 **v1.4**（自动追番「无更新」的两条根因与修法、AlwaysUp 托管、
+  升级步骤），直接当 GitHub Release 正文。
+- **推送**：`main`（`23e8b72` 往后 6 个提交：自动追番修复 + 端到端 dry-run + 部署文档 + 两笔发版）
+  + tag `v1.4` → `kelstna`，并建 GitHub Release。
+- **脱敏**：`STATUS.md` 里 2026-11-13 与 11-19 两批写进去的部署绝对路径（程序目录、旧部署目录、下载根目录）
+  全部换回 `<部署目录>` / `<旧部署目录>`，与铁律「交接文档不写本机绝对路径」对齐。
+- **测试**：受限沙箱里 `tempfile.mkdtemp()` 建的目录连清理都 Access denied（已知问题 10），本会话没重跑；
+  引用 2026-11-19 的记录（全部通过）。本批**没改运行代码**，只动文档 + 版本号。
 
 ## 本次会话：修「自动追番永远 无更新」（2026-11-19）
 
@@ -71,20 +84,20 @@
 重启后首轮追番会自动修「转生就是剑」的水位线（日志里会有「已下载集号被上一季的集数顶高：12 → 0」），
 随后按每轮最多 3 集往下补。
 
-## 上一次会话：部署副本搬到 D:\Web + 托管交给 AlwaysUp（2026-11-13）
+## 上一次会话：部署副本搬到独立程序目录 + 托管交给 AlwaysUp（2026-11-13）
 
-**为什么搬**：原来运行副本在 `E:\アニメ\anifetch`，而 `E:\アニメ` 正是下载根目录（`download.root`），
-资源目录和程序目录混在一层；搬到 `D:\Web` 与其它服务（NapCat / Komga / jm bot …）同处，也和下载目录彻底分开。
+**为什么搬**：原来运行副本放在下载根目录（`download.root`）下面，资源目录和程序目录混在一层；
+搬到独立的程序目录（与其它服务同处）后，和下载目录彻底分开。
 
 **机器侧做了什么**（都是配置层，没有改代码）：
 
 1. 停掉 `pythonw -m app.main --no-browser` 的旧实例（PID 24848）→ 7788 释放。
-2. `robocopy /E /COPY:DAT` 把 `E:\アニメ\anifetch` → `D:\Web\anifetch`；
+2. `robocopy /E /COPY:DAT` 把 `<旧部署目录>` → `<部署目录>`；
    校验：两边 **549 个文件 / 94.1 MB** 一致，`app\main.py`、`app\web\app.js`、`data\subscriptions.json`、
    `data\config.json`、`data\app.log` 的 SHA256 逐一相同；新实例启动后日志写
-   `配置目录：D:\Web\anifetch\data`（`data/app.log` 里的一行），确认跑的是新副本。
+   `配置目录：<部署目录>\data`（`data/app.log` 里的一行），确认跑的是新副本。
 3. 从新目录启动验证：`GET /` → 200，监听 `0.0.0.0:7788`（`allow_lan=true` 未变）。
-4. 验证完删掉旧目录 `E:\アニメ\anifetch`（`E:\アニメ` 只留番剧）。
+4. 验证完删掉旧目录（下载根目录只留番剧）。
 5. **旧计划任务 `AnimeAutoDownloader` 还指向旧路径**：当前 shell 不是管理员，
    `schtasks /Change`、`Register-ScheduledTask` 都被拒（`Access is denied`）。它现在指向已删目录，
    登录时只会失败退出（不会起第二份实例）。**等 AlwaysUp 跑通后在「任务计划程序」里删掉它**（需管理员）。
@@ -230,13 +243,13 @@ tests/test_groups_cached.py（新增）  README.md  ARCHITECTURE.md  STATUS.md
 
 ## 待验收
 
-### 本批（部署副本搬到 D:\Web + 交给 AlwaysUp）
+### 本批（部署副本搬到独立程序目录 + 交给 AlwaysUp）
 
 1. **AlwaysUp 里加应用**（步骤见 README §五）：Name `Anime Auto Downloader`、Application
    `C:\Program Files\Python312\python.exe`、Arguments `-m app.main --no-browser`、
-   **Start in directory = `D:\Web\anifetch`**、Start the application = Automatically 开机；
+   **Start in directory = `<部署目录>`**、Start the application = Automatically 开机；
    Logon 保持 Local System；Restart 勾「退出后立即重启」；Extras 勾捕获输出到
-   `D:\Web\anifetch\data\alwaysup.out`。
+   `<部署目录>\data\alwaysup.out`。
 2. **服务状态**：`sc.exe qc "Anime Auto Downloader (managed by AlwaysUpService)"` 里 `START_TYPE : 2 AUTO_START`；
    `Get-Service "Anime Auto Downloader*"` 是 `Running`。
 3. **端口与页面**：`netstat -ano | findstr :7788` 有 LISTENING（PID 应是新的 python.exe）；
@@ -244,7 +257,7 @@ tests/test_groups_cached.py（新增）  README.md  ARCHITECTURE.md  STATUS.md
 4. **停止/启动往返**：AlwaysUp 里点 Stop → 7788 消失；点 Start → 7788 回来且页面正常。
 5. **自愈**：`Stop-Process -Id <PID> -Force` → 10 秒内出现新 PID、7788 重新监听。
 6. **删旧计划任务**：`schtasks /Query /TN "AnimeAutoDownloader"` 报找不到（现在这条还指向已删的
-   `E:\アニメ\anifetch`，**要删掉**，否则登录时白报一次错；需管理员）。
+   `旧部署目录`，**要删掉**，否则登录时白报一次错；需管理员）。
 7. **重启电脑**：不登录 Windows 也能打开 `http://127.0.0.1:7788/`（这是换成服务后最大的变化）。
 8. 页面实测：我的订阅条数、追番一轮正常；`data/alwaysup.out` 里有启动输出。
 
@@ -290,8 +303,7 @@ tests/test_groups_cached.py（新增）  README.md  ARCHITECTURE.md  STATUS.md
    签名不匹配整站静默空结果过）。
 7. 交接三件套**刻意不写本机绝对路径**（DSH 以项目根为 cwd，命令全用相对路径）：换机器、搬目录都不用改文档。
    （唯一的例外是下面第 8 条要说明运行位置，不得不写死一个路径。）
-8. **运行中的服务跑的是「部署副本」**（文档正文写 `<部署目录>`；本机 = `D:\Web\anifetch`，2026-11-13 从
-   `E:\アニメ\anifetch` 搬来）：`app/` 与本工作区同步，数据目录也在那边的 `data/`。改完源码的生效步骤是：
+8. **运行中的服务跑的是「部署副本」**（`<部署目录>`；2026-11-13 从旧部署目录搬来）：`app/` 与本工作区同步，数据目录也在那边的 `data/`。改完源码的生效步骤是：
    改 `app/` → 复制改动文件到那边的 `app/` → `AlwaysUp.exe -restart "Anime Auto Downloader"`。
    **别在部署目录里双击 `start.bat`**（会在 AlwaysUp 之外再起一份，端口顺延到 7789、两份进程抢写 `data/`），
    也**别在工作区里 double-click 任何 .bat**（`%~dp0` 会让它拿工作区那份旧 `data/` 起服务）。
@@ -373,7 +385,8 @@ python tests\run_all.py
 
 | 日期 | 做了什么 | 提交 |
 | --- | --- | --- |
-| 2026-11-13 | **部署副本从 `E:\アニメ\anifetch` 搬到 `D:\Web\anifetch`**（与下载根目录彻底分开）：robocopy + 549 文件/94.1 MB 逐项校验、从新目录起服务验证 7788/200、删旧目录；**托管方式改 AlwaysUp**（README §五 重写、ARCHITECTURE 新增 §九、AGENTS 部署形态一句）；AlwaysUp 里点添加这一步留给用户 | 本提交 |
+| 2026-12-13（发版） | **发版 1.4**：README/ARCHITECTURE 版本号 1.4、`release-notes.md` 重写成 v1.4（自动追番「无更新」修复 + AlwaysUp 托管）；推 `main` + tag `v1.4` 并发 GitHub Release | 本次两笔提交 |
+| 2026-11-13 | **部署副本搬到独立的程序目录**（与下载根目录彻底分开）：robocopy + 549 文件/94.1 MB 逐项校验、从新目录起服务验证 7788/200、删旧目录；**托管方式改 AlwaysUp**（README §五 重写、ARCHITECTURE 新增 §九、AGENTS 部署形态一句）；AlwaysUp 里点添加这一步留给用户 | 本提交 |
 | 2026-11-01（发版） | **发版 1.3**：README/ARCHITECTURE 版本号 1.3、新增 `release-notes.md`、`data/config.example.json` 脱敏后入库（`.gitignore` 改 `data/*` + 例外）、交接文档里的本机路径脱敏；推 `main` + tag `v1.3` 并发 GitHub Release | `b58cd0a` + 本提交 |
 | 2026-11-01（晚） | **修改订阅改成整套弹窗并按订阅自动筛选**：两个页签都保留、默认资源列表、`#f-*` 按订阅预选、主按钮「保存修改」；新增 `_probe/t_edit_sub_ui.py`（29 项）；第一版在订阅设置页加过「筛选结果」表，用户否决后**整个撤掉**（index.html/styles.css 退回原版）；已同步部署副本（刷新即生效） | `c74308c` |
 | 2026-11-01（下午） | **修「批量订阅不显示字幕组」**：候选改从预热缓存 `search_<id>` 汇总（`/api/groups/cached` 新增 `subject_ids`），不再依赖订阅；新增 `tests/test_groups_cached.py`；同步 README/ARCHITECTURE；服务已重启并在接口层验证 | `861aaf7` |
