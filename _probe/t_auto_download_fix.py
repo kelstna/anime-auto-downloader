@@ -2,13 +2,16 @@
 
 用法：python -X utf8 _probe\t_auto_download_fix.py [--warm]
   --warm  先按需向 Bangumi 补「本季 + 上一季」章节范围（会写 data/bangumi_meta.json 缓存）
+  数据目录默认取环境变量 ANIME_DATA_DIR，必须指向部署副本的 data（例：
+  PowerShell 里 `$env:ANIME_DATA_DIR = '<部署目录>\\data'`）。
 """
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-os.environ.setdefault("ANIME_DATA_DIR", r"D:\Web\anifetch\data")
+if not os.environ.get("ANIME_DATA_DIR"):
+    sys.exit("请先设置 ANIME_DATA_DIR 指向部署副本的 data 目录（本脚本要读真实订阅/缓存）")
 
 from app.core import config, meta, rules, subs, watcher   # noqa: E402
 

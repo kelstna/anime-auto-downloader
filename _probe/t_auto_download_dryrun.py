@@ -6,8 +6,9 @@
   · 跑 `check_subscription(manual=True)`，打印它本来要下的集号（含 pick_best 选中的那条）。
 
 用法：
-    python -X utf8 _probe\\t_auto_download_dryrun.py                      # 用默认部署目录
-    python -X utf8 _probe\\t_auto_download_dryrun.py --data "D:\\Web\\anifetch\\data"
+    $env:ANIME_DATA_DIR = '<部署目录>\\data'      # 或下面用 --data 指定
+    python -X utf8 _probe\\t_auto_download_dryrun.py
+    python -X utf8 _probe\\t_auto_download_dryrun.py --data "<部署目录>\\data"
     python -X utf8 _probe\\t_auto_download_dryrun.py --subject 412008
 """
 from __future__ import annotations
@@ -21,7 +22,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-DEFAULT_DATA = r"D:\Web\anifetch\data"
+DEFAULT_DATA = os.environ.get("ANIME_DATA_DIR", "")
 TARGETS = {412008: "转生就是剑 第二季", 665390: "冰之城墙 第二季", 568244: "药屋少女的呢喃 第三季"}
 
 
@@ -30,6 +31,8 @@ def main() -> int:
     ap.add_argument("--data", default=DEFAULT_DATA, help="部署副本的 data 目录（会被复制后再用）")
     ap.add_argument("--subject", type=int, action="append", help="只跑这几部（可重复）")
     args = ap.parse_args()
+    if not args.data:
+        ap.error("请用 --data 或环境变量 ANIME_DATA_DIR 指定部署副本的 data 目录")
 
     tmp = tempfile.mkdtemp(prefix="anime-dryrun-")
     src, dst = os.path.abspath(args.data), os.path.join(tmp, "data")
